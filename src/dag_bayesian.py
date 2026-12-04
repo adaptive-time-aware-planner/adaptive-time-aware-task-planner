@@ -197,7 +197,19 @@ def parse_arguments() -> argparse.Namespace:
         default=None,
         help="Optional OpenAI API key override for VLM observations.",
     )
-    return parser.parse_args()
+    parser.add_argument('--scheduler-policy', choices=('beam', 'edf_monitor', 'cpm_monitor', 'rcp'), default='beam')
+    parser.add_argument('--rcp-risk-budget', type=float, default=0.1)
+    parser.add_argument('--rcp-time-limit', type=float, default=600.0)
+    parser.add_argument('--rcp-max-tree-nodes', type=int, default=25000)
+    parser.add_argument('--rcp-max-user-constraints', type=int, default=200000)
+    parser.add_argument('--rcp-initial-halfwindow', type=float, default=None)
+    parser.add_argument('--rcp-diagnostics', default='logs/clark_diagnostics.jsonl')
+    args = parser.parse_args()
+    if args.scheduler_policy != 'beam' and args.ros:
+        parser.error('Monitored baselines support simulator execution only')
+    if args.scheduler_policy == 'rcp' and args.belief_update_method != 'bayesian':
+        parser.error('CLARK requires Gaussian Bayesian beliefs')
+    return args
 
 
 def _sanitize_filename(value: str) -> str:
@@ -249,6 +261,8 @@ def main() -> None:
     """Main entry point for the Task Scheduler."""
     args = parse_arguments()
     base_approach_name = f"dag_{args.belief_update_method}"
+    if args.scheduler_policy != "beam":
+        base_approach_name = f"{args.scheduler_policy}_{args.belief_update_method}"
     approach_name = base_approach_name
 
     # Dynamically override constants based on command-line arguments
@@ -502,7 +516,24 @@ def main() -> None:
             action_handler,
             real_world_mode=args.ros,
         )
-        scheduler = Scheduler(
+        scheduler_cls = Scheduler
+        scheduler_kwargs = {}
+        if args.scheduler_policy == 'edf_monitor':
+            from src.baselines.edf_monitor import MonitoredEDFScheduler
+            scheduler_cls = MonitoredEDFScheduler
+        elif args.scheduler_policy == 'cpm_monitor':
+            from src.baselines.cpm_monitor import MonitoredCPMScheduler
+            scheduler_cls = MonitoredCPMScheduler
+        elif args.scheduler_policy == 'rcp':
+            from src.baselines.rcp.scheduler import MonitoredRCPScheduler
+            scheduler_cls = MonitoredRCPScheduler
+            scheduler_kwargs = dict(rcp_risk_budget=args.rcp_risk_budget,
+                rcp_time_limit=args.rcp_time_limit, rcp_max_tree_nodes=args.rcp_max_tree_nodes,
+                rcp_max_user_constraints=args.rcp_max_user_constraints,
+                rcp_initial_halfwindow=args.rcp_initial_halfwindow,
+                rcp_diagnostics=args.rcp_diagnostics)
+        scheduler = scheduler_cls(
+            **scheduler_kwargs,
             action_handler=action_handler,
             constraint_handler=constraint_handler,
             heuristic_manager=cost_calculator,
@@ -709,6 +740,13 @@ def main() -> None:
                 ),
                 "sampled_ground_truths": ground_truth_store.as_dict(),
             }
+            meta_data['scheduler_policy'] = args.scheduler_policy
+            if args.scheduler_policy == 'rcp':
+                meta_data.update(rcp_risk_budget=args.rcp_risk_budget,
+                    rcp_initial_halfwindow=args.rcp_initial_halfwindow,
+                    rcp_time_limit=args.rcp_time_limit,
+                    rcp_last_outcome=(scheduler.last_rcp_record or {}).get('outcome'),
+                    rcp_planning_calls=scheduler.planning_calls)
             result_args.update(
                 {
                     "task_name": args.instruction.split(".json")[0],
@@ -731,10 +769,13 @@ def main() -> None:
             approach_name=f"{approach_name_final}",
             state_label="end",
         )
-        result_save(
-            **result_args,
-            base_result_path=base_result_path,
-        )
+        if args.scheduler_policy == 'rcp' and not result_schedule:
+            print('CLARK: no actions dispatched; see diagnostics for the failure outcome.', flush=True)
+        else:
+            result_save(
+                **result_args,
+                base_result_path=base_result_path,
+            )
 
 
 if __name__ == "__main__":

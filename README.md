@@ -65,6 +65,20 @@ Useful arguments include:
 
 ### Run Baselines
 
+Monitored comparison policies and the CLARK adapter are available through a shared launcher:
+
+```bash
+python scripts/run_monitored_baseline.py edf_monitor --simulation --cloud-rendering
+python scripts/run_monitored_baseline.py cpm_monitor --simulation --cloud-rendering
+python scripts/baselines/setup_clark.py
+python scripts/run_monitored_baseline.py clark --simulation --cloud-rendering
+```
+
+See [monitored baseline setup and reproduction](scripts/baselines/README.md) for
+CLARK's Gurobi dependency, pinned upstream versions, default-utility experiment
+settings, failure accounting, and tests. CLARK dependencies are optional for EDF/CPM.
+
+
 CPM and EDF use the same structured task assets as the adaptive planner:
 
 ```bash

@@ -1,0 +1,25 @@
+--- a/paris.py
++++ b/paris.py
+@@ -393,6 +393,9 @@
+ 
+     #Baseline risk of cutting a Gaussian
+     sc_reform['_baseline_risk_']+=st.norm.cdf(lb_breaks[0],loc=mean,scale=stdev)+1.0-st.norm.cdf(ub_breaks[-1],loc=mean,scale=stdev)
++    if EXCLUDE_NEGATIVE_TAIL:
++        assert lb_breaks[0] >= 0.0
++        sc_reform['_baseline_risk_'] -= st.norm.cdf(0.0,loc=mean,scale=stdev)
+ 
+     #Updates the correspondence between uncontrollable temporal constraints
+     #and squeezing variables
+@@ -416,4 +419,11 @@
+     Risk for squeezing Gaussian distributions.
+     """
+     mean = tc.distribution['mean']; stdev=np.sqrt(tc.distribution['variance'])
+-    return st.norm.cdf(new_lb,loc=mean,scale=stdev)+1.0-st.norm.cdf(new_ub,loc=mean,scale=stdev)
++    risk = st.norm.cdf(new_lb,loc=mean,scale=stdev)+1.0-st.norm.cdf(new_ub,loc=mean,scale=stdev)
++    if EXCLUDE_NEGATIVE_TAIL:
++        assert new_lb >= -1e-8
++        risk -= st.norm.cdf(0.0,loc=mean,scale=stdev)
++    return max(0.0, risk)
++
++# Disabled unless the isolated planner explicitly activates its fallback.
++EXCLUDE_NEGATIVE_TAIL = False
